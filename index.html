@@ -370,6 +370,84 @@
 </style>
 </head>
 <body>
+<!-- ===================== Claimant from the CMS staff record (v2026.12.01) =====================
+     The claimant is the signed-in login's own staff record in the MyEden Group CMS, shown read-only and confirmed with a tick
+     before submitting. Logins allowed to claim for other people (CMS permission) choose the person from the staff list.
+     A login not linked to a staff record cannot submit (ask HR). The database checks the same rules when a claim is sent. -->
+<style>
+  .meg-who{margin:8px 0 4px;padding:9px 12px;border:1px solid #c9d6ea;border-radius:8px;background:#f4f8ff;font-size:13px;line-height:1.5}
+  .meg-who-pick select{margin-left:6px;max-width:100%;padding:4px 6px}
+  .meg-who-name{margin-top:2px}
+  .meg-who-ok{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-weight:500;cursor:pointer}
+  .meg-who-ok input{margin-top:3px;width:16px;height:16px;flex:none}
+  .meg-who-help{color:#666;font-size:12px;margin-top:2px}
+  .meg-who-bad{color:#a11;font-weight:600}
+  @media print{.meg-who{display:none!important}}
+</style>
+<script>
+const MEG = { form: null, id: null, person: null, setName: null, ready: false };
+function megEsc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function megNorm(s){ return String(s || '').toUpperCase().replace(/[‘’`´']/g, '').replace(/[^A-Z0-9]+/g, ''); }
+async function megInit(form, setName, mountAfter, hideEl){
+  MEG.form = form; MEG.setName = setName;
+  let box = document.getElementById('megWho');
+  if(!box){ box = document.createElement('div'); box.id = 'megWho'; box.className = 'meg-who'; mountAfter.insertAdjacentElement('afterend', box); }
+  try{
+    const { data, error } = await sb.rpc('meg_claim_identity', { p_form: form });
+    if(error) throw error;
+    MEG.id = data;
+  }catch(e){
+    console.error('Staff record not loaded', e);
+    box.innerHTML = '<div class="meg-who-bad">Your staff record could not be loaded. Reload the page; if this stays, ask HR.</div>';
+    return;
+  }
+  MEG.ready = true;
+  if(hideEl && (MEG.id.me || MEG.id.can_behalf)) hideEl.style.display = 'none';
+  if(MEG.id.me) megChoose(MEG.id.me.id); else megRender();
+}
+function megStaff(){
+  const l = (MEG.id && MEG.id.staff) || []; const me = MEG.id && MEG.id.me;
+  return me && !l.some(s => s.id === me.id) ? [me, ...l] : l;
+}
+function megChoose(pid){
+  const p = megStaff().find(s => String(s.id) === String(pid)) || null;
+  MEG.person = p;
+  if(p && MEG.setName) MEG.setName(p.name, p);
+  megRender();
+}
+function megLabel(s){ return megEsc(s.name) + (s.employee_id ? ' (' + megEsc(s.employee_id) + ')' : ''); }
+function megRender(){
+  const box = document.getElementById('megWho'); if(!box || !MEG.id) return;
+  const me = MEG.id.me, can = MEG.id.can_behalf, p = MEG.person;
+  if(!me && !can){ box.innerHTML = '<div class="meg-who-bad">Your login is not linked to your staff record yet, so you cannot submit a claim. Ask HR.</div>'; return; }
+  const pick = can ? `<label class="meg-who-pick">Claim for <select id="megPick" onchange="megChoose(this.value)"><option value="">— choose the person —</option>${megStaff().map(s => `<option value="${megEsc(s.id)}" ${p && p.id === s.id ? 'selected' : ''}>${megLabel(s)}${me && s.id === me.id ? ' — me' : ''}</option>`).join('')}</select></label>` : '';
+  box.innerHTML = `${pick}<div class="meg-who-name">Claimant (from the CMS staff record): <b>${p ? megLabel(p) : '—'}</b></div>`
+    + (p ? `<label class="meg-who-ok"><input type="checkbox" id="megConfirm"> <span>I confirm this claim is for <b>${megLabel(p)}</b> and the name is correct.</span></label>
+       <div class="meg-who-help">Name wrong? Do not submit — ask HR to correct the staff record.</div>` : '');
+}
+// after a saved claim is loaded: its own person, else (for people who claim for others) the person with that name, else yourself
+function megAfterLoad(personId, name, own){
+  if(!MEG.ready) return;
+  const staff = megStaff();
+  if(personId && staff.some(s => String(s.id) === String(personId))) return megChoose(personId);
+  if(MEG.id.can_behalf){
+    const hit = staff.filter(s => megNorm(s.name) === megNorm(name));
+    if(hit.length === 1) return megChoose(hit[0].id);
+    MEG.person = null; return megRender();
+  }
+  if(own && MEG.id.me) return megChoose(MEG.id.me.id);
+  MEG.person = null; megRender();          // someone else's claim opened for viewing / admin editing: the name on it is left as it is
+}
+// call before submitting: null = stop (the reason has been shown)
+function megForSubmit(){
+  if(!MEG.ready){ alert('Your staff record is not loaded yet. Reload the page and try again.'); return null; }
+  if(!MEG.id.me && !MEG.id.can_behalf){ alert('Your login is not linked to your staff record yet, so you cannot submit a claim. Ask HR.'); return null; }
+  if(!MEG.person){ alert('Choose the person this claim is for.'); return null; }
+  if(!document.getElementById('megConfirm')?.checked){ alert('Tick the box to confirm the claimant name before you submit.'); return null; }
+  return { person_id: MEG.person.id, name: MEG.person.name, person: MEG.person, name_confirmed_at: new Date().toISOString() };
+}
+</script>
+
 
 <!-- ============ AUTH OVERLAY ============ -->
 <div id="authOverlay">
@@ -610,7 +688,7 @@
   </div>
 
   <div class="footer-stamp">
-    <span id="refStamp">Ref: MEG-FORMS-SCF v2026.11.10-17:30</span>
+    <span id="refStamp">Ref: MEG-FORMS-SCF v2026.12.01-16:30</span>
     <span>Page 1</span>
   </div>
 
@@ -756,7 +834,7 @@
 
 <script>
 /* ===================== CONFIG ===================== */
-const VERSION_STAMP    = "MEG-FORMS-SCF v2026.11.10-17:30";
+const VERSION_STAMP    = "MEG-FORMS-SCF v2026.12.01-16:30";
 let adminMode = false;
 
 /* ===================== SUPABASE CONFIG ===================== */
@@ -786,7 +864,7 @@ function setScfCompanyIdentityLocked(locked){
 }
 function getScfDocumentRef(companyCode){
   const code = String(companyCode || 'MEG').toUpperCase();
-  const ver = String(VERSION_STAMP || 'MEG-FORMS-SCF v2026.11.10-17:30').replace(/^MEG-FORMS-SCF\\s+/, '');
+  const ver = String(VERSION_STAMP || 'MEG-FORMS-SCF v2026.12.01-16:30').replace(/^MEG-FORMS-SCF\\s+/, '');
   return code + '-FORMS-SCF ' + ver;
 }
 function updateScfDocumentRef(){
@@ -944,14 +1022,10 @@ async function onAuthReady(){
   await loadSharedListsFromSupabase();
   refreshDatalists();
 
-  // Auto-fill Claimed By with the signed-in user's name (still fully editable —
-  // e.g. if someone is filing on behalf of a colleague) so the serial number,
-  // filename, and Prepared By all populate immediately without a manual step.
+  // Claimed By = the signed-in login's staff record in the CMS (v2026.12.01), confirmed before submitting.
+  // People allowed to claim for others choose the person from the CMS staff list.
   const claimedByCombo = document.getElementById('claimedByCombo');
-  if(currentProfile?.full_name && !getComboVal(claimedByCombo)){
-    setComboVal(claimedByCombo, currentProfile.full_name);
-    onClaimedByChange();
-  }
+  await megInit('scf', (name) => { setComboVal(claimedByCombo, name); onClaimedByChange(); }, claimedByCombo, claimedByCombo);
 
   applyAdminUI(); // also exposes “Load Draft” to every authorised requester (own drafts only), and toggles Payroll / Account View Only access
 }
@@ -1027,7 +1101,8 @@ function buildSubmissionPayload(status){
     checked_by: d.checkedBy,
     checked_date: d.checkedDate,
     status: status,
-    submitted_by: currentUser?.id
+    submitted_by: currentUser?.id,
+    ...(status === 'draft' && typeof MEG !== 'undefined' && MEG.person && !adminEditingSubmittedId ? { person_id: MEG.person.id } : {})
   };
 }
 
@@ -1044,6 +1119,8 @@ function mapSupabaseDraftToApplyShape(row){
     periodYear: row.period_year,
     payMethod: row.payment_method,
     claimedBy: row.claimed_by,
+    personId: row.person_id,
+    othersClaim: row.submitted_by !== currentUser?.id,
     claimDate: row.claim_date,
     bankName: row.bank_name,
     bankAccountNo: row.bank_account_no,
@@ -1239,7 +1316,8 @@ async function submitClaim(){
     return;
   }
 
-  if(!confirm('Submit this claim? Submitted claims can no longer be edited by you.')) return;
+  const megWho = megForSubmit(); if(!megWho) return;
+  if(!confirm(`Submit this claim for ${megWho.name}? Submitted claims can no longer be edited by you.`)) return;
 
   const btn = document.getElementById('btnSubmitClaim');
   if(btn?.disabled) return;
@@ -1263,6 +1341,7 @@ async function submitClaim(){
     refreshSubmissionTimestamp();
     const payload = buildSubmissionPayload('submitted');
     payload.submitted_at = new Date().toISOString();
+    Object.assign(payload, { person_id: megWho.person_id, claimed_by: megWho.name, name_confirmed_at: megWho.name_confirmed_at });
 
     // Explicitly require the old row to still be a draft. This makes repeated
     // clicks/races idempotent instead of silently re-submitting the same claim.
@@ -2143,6 +2222,7 @@ function applyDraft(d){
   document.getElementById('periodYear').value = d.periodYear || '';
   document.querySelectorAll('input[name="payMethod"]').forEach(r=>{ r.checked = (r.value===d.payMethod); });
   setComboVal(document.getElementById('claimedByCombo'), d.claimedBy || '');
+  if(typeof megAfterLoad === 'function' && !d.__noMeg) megAfterLoad(d.personId || null, d.claimedBy || '', !d.othersClaim);
   document.getElementById('claimDate').value = d.claimDate || '';
   setComboVal(document.getElementById('bankNameCombo'), d.bankName || '');
   document.getElementById('bankAccountNo').dataset.full = d.bankAccountNo || '';
@@ -2282,6 +2362,8 @@ async function loadPaidSubmissionReadOnly(id){
     periodYear: row.period_year,
     payMethod: row.payment_method,
     claimedBy: row.claimed_by,
+    personId: row.person_id,
+    othersClaim: row.submitted_by !== currentUser?.id,
     claimDate: row.claim_date,
     bankName: row.bank_name,
     bankAccountNo: row.bank_account_no,
@@ -2316,6 +2398,8 @@ async function loadSubmissionForEdit(id){
     periodYear: row.period_year,
     payMethod: row.payment_method,
     claimedBy: row.claimed_by,
+    personId: row.person_id,
+    othersClaim: row.submitted_by !== currentUser?.id,
     claimDate: row.claim_date,
     bankName: row.bank_name,
     bankAccountNo: row.bank_account_no,
@@ -3427,7 +3511,7 @@ console.info('SCF Step 3 Revision v2026.11.10-17:30 active');
 (function(){
   'use strict';
 
-  const SCF12_UVN = 'MEG-FORMS-SCF v2026.11.10-17:30';
+  const SCF12_UVN = 'MEG-FORMS-SCF v2026.12.01-16:30';
   let SCF12_revisionEditing = false;
   let SCF12_hardCompanyLock = false;
   let SCF12_resetting = false;
@@ -4021,7 +4105,7 @@ console.info('SCF Step 3 Revision v2026.11.10-17:30 active');
      --------------------------------------------------------- */
   window.getScfDocumentRef = function(companyCode){
     const code = String(companyCode || 'MEG').toUpperCase();
-    return code + '-FORMS-SCF v2026.11.10-17:30';
+    return code + '-FORMS-SCF v2026.12.01-16:30';
   };
 
   ensureNewClaimButton();
